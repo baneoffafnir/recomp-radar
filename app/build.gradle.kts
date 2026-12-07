@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.baselineprofile)
 }
 
 // Version name comes from /VERSION (or -PversionName for dev builds). The version code is minutes since
@@ -97,4 +98,13 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.browser)
     implementation(libs.splashscreen)
+    implementation(libs.profileinstaller)
+    baselineProfile(project(":baselineprofile"))
+}
+
+baselineProfile {
+    // Profiles are generated on demand (./gradlew :app:generateBaselineProfile) and committed;
+    // release builds just pick up the checked-in files.
+    automaticGenerationDuringBuild = false
+    dexLayoutOptimization = true
 }

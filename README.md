@@ -43,6 +43,9 @@ Recomp Radar is now **Emu Radar**: rebuilt from scratch for everyone who follows
 - **Notifications** for new items in the topics you choose, checked in the background every 3 to 24 hours.
 - **Saved for later**, search, share and "mark all as read".
 - **Made for handhelds:** full D-pad navigation with a visible focus ring, L1/R1 switch topics, Y refreshes.
+- **Landscape and big screens:** side navigation, and the feed with the article right next to it.
+- **Dual-screen handhelds** like the AYN Thor or Retroid Pocket Duo: the feed stays on one screen, articles and videos open on the other.
+- **Fast start:** cached feed loads off the main thread, and the release build ships a baseline profile.
 - **Light, dark and pure black** themes, optional wallpaper colors.
 - **Updates through Obtainium:** the built-in updater is gone, and so is the permission to install apps.
 
@@ -60,6 +63,8 @@ Older versions and their changes are listed under [Releases](https://github.com/
 | 🔔 **Notifications** | Only for the topics you pick, at the interval you pick. |
 | 🔖 **Saved** | Keep anything for later with a long press. |
 | 🎮 **Controller ready** | D-pad, shoulder buttons and a focus ring for handhelds like Retroid, AYN Odin or Anbernic. |
+| 🖥️ **Any screen** | Phone, landscape handheld, tablet or the small second screen of a dual-screen device. |
+| 🪟 **Two screens** | On the AYN Thor, Retroid Pocket Duo and similar, read on one screen while you browse on the other. |
 | 🌗 **Themes** | Dark, light, pure black (OLED) and Material You. |
 | 🔒 **Private** | No account, no ads, no analytics. The app talks only to the feeds you enable. |
 
@@ -114,6 +119,7 @@ request that adds it to the catalog. A source needs a public RSS or Atom feed (G
 ./release.sh install        # the same, installed with adb
 ./release.sh prerelease     # dev build v$(cat VERSION)-dev.N as a GitHub pre-release
 ./release.sh release        # release v$(cat VERSION) with APK and source ZIP on GitHub
+./gradlew :app:generateBaselineProfile   # refresh the startup profile (needs a running emulator, API 33+)
 ```
 
 Requirements: JDK 21 and the Android SDK (platform 37) in `~/Android`. Gradle comes with the wrapper.
@@ -141,7 +147,9 @@ New version: raise `VERSION`, write `docs/release-notes/<version>.md`, commit, p
 app/src/main/java/app/radar/
 ├── data/           Catalog and feed models, RSS/Atom and GitHub parsers, feed repository, settings
 ├── work/           Background check and notifications (WorkManager)
-└── ui/             Compose screens: feed, reader, saved, sources, settings, theme and shared components
+└── ui/             Compose screens: feed, reader, saved, sources, settings, theme and shared components;
+                    Layout.kt (phone / landscape / two-pane), Displays.kt (dual-screen support)
+baselineprofile/              Generator for the baseline profile in app/src/release/generated
 app/src/main/assets/reader/   Article extraction script and reader styles
 catalog/sources.json          Topics and sources (bundled into the APK and fetched at runtime)
 docs/                         Logo, screenshots, release notes

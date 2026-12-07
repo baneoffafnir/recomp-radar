@@ -14,6 +14,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +86,8 @@ fun ReaderScreen(
     onToggleSave: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: (String) -> Unit,
+    /** Shown as a pane next to the feed: a close button instead of back. */
+    embedded: Boolean = false,
 ) {
     val ctx = LocalContext.current
     var page by remember(item.id) { mutableStateOf<Page>(Page.Loading) }
@@ -95,8 +102,11 @@ fun ReaderScreen(
         page = if (result == null) Page.Failed else Page.Article(render(ctx, item, result, colors))
     }
 
+    val insets = if (embedded) WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+    else WindowInsets.safeDrawing
     Scaffold(
         containerColor = scheme.background,
+        contentWindowInsets = insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
         topBar = {
             TopAppBar(
                 title = {
@@ -105,7 +115,11 @@ fun ReaderScreen(
                         Text(ago(item.published), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        if (embedded) Icon(Icons.Rounded.Close, "Close") else Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                    }
+                },
                 actions = {
                     IconButton(onClick = onToggleSave) {
                         Icon(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (saved) "Remove from saved" else "Save",
@@ -114,6 +128,7 @@ fun ReaderScreen(
                     IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, "Share") }
                     IconButton(onClick = { onOpenExternal(item.url) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open in browser") }
                 },
+                windowInsets = insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = scheme.background, scrolledContainerColor = scheme.surfaceContainer),
             )
         },

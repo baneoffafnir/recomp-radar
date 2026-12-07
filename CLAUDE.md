@@ -15,7 +15,7 @@ single activity, no DI framework, no database. Repo name is `recomp-radar` (the 
 ## Build
 
 ```sh
-export JAVA_HOME=~/Android/jdk21
+export JAVA_HOME=~/Android/jdk21   # required in every shell, Gradle finds no Java otherwise
 ./gradlew assembleDebug        # app.radar.debug, installs alongside the release build
 ./release.sh                   # signed release APK -> out/emu-radar-<VERSION>.apk
 ./release.sh install           # + adb install
@@ -80,6 +80,29 @@ its `schema` equals the bundled one. So:
 - `Item.id` is an FNV-1a hash of the URL. `firstSeen` drives the "NEW" marker and notifications.
 - Release titles get the project name prefixed if missing. Google News titles are split into headline and publisher.
 - Videos open in the YouTube app, releases/repos in a Custom Tab, articles in the reader (if enabled).
+
+## Screens and layouts
+
+`ui/Layout.kt` derives the layout from the window size (not the device): `rail` (width >= 600dp, side
+navigation), `twoPane` (landscape/large: feed + reader side by side), `short` (height < 560dp: slim bars, no hero).
+This covers phones, landscape handhelds (~900x400dp), tablets and the small second screen of dual-screen devices.
+
+Dual-screen handhelds (AYN Thor, Retroid Pocket Duo) expose the second screen as a public display.
+`ui/Displays.kt` finds "the other" display; with the `secondScreen` setting on, articles open in `ReaderActivity`
+(own task, singleTask) on that display via `ActivityOptions.setLaunchDisplayId`, videos and links likewise. If the
+launch is refused, everything falls back to the current screen. Then two-pane is skipped: the list gets the full width.
+
+Testing in the emulator: `adb emu multidisplay add 1 1080 1240 360 0` adds a second screen (`del 1` removes it),
+`adb emu screenrecord screenshot <dir> --display 1` captures it, `adb shell am start --display 2 ...` starts the app there.
+Landscape: `adb shell settings put system user_rotation 1` (0 = portrait).
+
+## Startup performance
+
+- Nothing heavy on the main thread at startup: `FeedRepository.load()` reads the cache on IO, the splash waits for
+  `ready` (max 600 ms), WorkManager is scheduled from a background coroutine.
+- Baseline profile: `baselineprofile/` module, output committed in `app/src/release/generated/baselineProfiles/`.
+  Regenerate after larger UI changes with `./gradlew :app:generateBaselineProfile` (emulator API 33+ running;
+  it uninstalls `app.radar` from the device first).
 
 ## UI guidelines
 

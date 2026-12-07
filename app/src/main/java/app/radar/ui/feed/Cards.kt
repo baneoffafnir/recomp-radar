@@ -55,7 +55,7 @@ import app.radar.ui.theme.Brand
 import app.radar.ui.theme.categoryColor
 
 /** Everything a card needs to know besides the item itself. */
-data class CardInfo(val category: Category?, val read: Boolean, val isNew: Boolean, val saved: Boolean)
+data class CardInfo(val category: Category?, val read: Boolean, val isNew: Boolean, val saved: Boolean, val selected: Boolean = false)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -145,6 +145,7 @@ fun ArticleRow(item: Item, info: CardInfo, compact: Boolean, onClick: () -> Unit
         modifier
             .fillMaxWidth()
             .cardClick(onClick, onLongClick, shape)
+            .then(if (info.selected) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else Modifier)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {

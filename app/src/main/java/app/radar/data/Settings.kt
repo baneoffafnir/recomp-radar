@@ -15,6 +15,8 @@ data class Prefs(
     val dynamicColor: Boolean = false,
     val readerMode: Boolean = true,
     val compactCards: Boolean = false,
+    /** On dual-screen handhelds: open articles and videos on the other screen. */
+    val secondScreen: Boolean = true,
     /** Per-source overrides of the catalog's "enabled" default. */
     val sourceOverrides: Map<String, Boolean> = emptyMap(),
     val hiddenCategories: Set<String> = emptySet(),
@@ -37,6 +39,7 @@ class Settings(context: Context) {
         dynamicColor = sp.getBoolean("dynamicColor", false),
         readerMode = sp.getBoolean("readerMode", true),
         compactCards = sp.getBoolean("compactCards", false),
+        secondScreen = sp.getBoolean("secondScreen", true),
         sourceOverrides = (sp.getStringSet("sourceOverrides", emptySet()) ?: emptySet()).mapNotNull {
             val i = it.lastIndexOf('=')
             if (i <= 0) null else it.substring(0, i) to (it.substring(i + 1) == "1")
@@ -55,6 +58,7 @@ class Settings(context: Context) {
             putBoolean("dynamicColor", next.dynamicColor)
             putBoolean("readerMode", next.readerMode)
             putBoolean("compactCards", next.compactCards)
+            putBoolean("secondScreen", next.secondScreen)
             putStringSet("sourceOverrides", next.sourceOverrides.map { (k, v) -> "$k=${if (v) 1 else 0}" }.toSet())
             putStringSet("hiddenCategories", next.hiddenCategories)
             putBoolean("notifications", next.notifications)

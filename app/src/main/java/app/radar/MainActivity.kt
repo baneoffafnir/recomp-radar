@@ -27,8 +27,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Hold the splash until the cached feed is in memory (usually a few ms), never longer than 600 ms.
+        val shownAt = android.os.SystemClock.uptimeMillis()
+        val repository = (application as RadarApp).repository
+        splash.setKeepOnScreenCondition { !repository.ready.value && android.os.SystemClock.uptimeMillis() - shownAt < 600 }
         setContent {
             val prefs by vm.prefs.collectAsStateWithLifecycle()
             val dark = isDarkTheme(prefs)

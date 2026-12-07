@@ -71,9 +71,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var refreshJob: Job? = null
 
     init {
-        val stale = repository.items.value.isEmpty() ||
-            System.currentTimeMillis() - (repository.status.value.values.maxOfOrNull { it.checkedAt } ?: 0) > 20 * 60_000
-        if (stale) refresh(quiet = true)
+        viewModelScope.launch {
+            repository.awaitLoaded()
+            val stale = repository.items.value.isEmpty() ||
+                System.currentTimeMillis() - (repository.status.value.values.maxOfOrNull { it.checkedAt } ?: 0) > 20 * 60_000
+            if (stale) refresh(quiet = true)
+        }
     }
 
     private fun radarLastVisit(): Long {

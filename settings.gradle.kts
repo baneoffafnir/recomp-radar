@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "emu-radar"
 include(":app")
+include(":baselineprofile")

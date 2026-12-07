@@ -41,5 +41,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Reader in its own task, so it can sit on the second screen of dual-screen handhelds. -->
+        <activity
+            android:name=".ui.reader.ReaderActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.radar.reader"
+            android:resizeableActivity="true"
+            android:label="Emu Radar Reader"
+            android:theme="@style/Theme.EmuRadar" />
     </application>
 </manifest>

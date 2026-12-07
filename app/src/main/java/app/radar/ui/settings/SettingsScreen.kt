@@ -55,6 +55,7 @@ const val REPO_URL = "https://github.com/baneoffafnir/recomp-radar"
 fun SettingsScreen(
     prefs: Prefs,
     categories: List<Category>,
+    secondScreenAvailable: Boolean,
     onPrefs: ((Prefs) -> Prefs) -> Unit,
     onEnableNotifications: () -> Unit,
     onOpen: (String) -> Unit,
@@ -94,6 +95,11 @@ fun SettingsScreen(
             Toggle("Reader view", "Open articles as clean, ad-free text. Off opens them in your browser.", prefs.readerMode) { v ->
                 onPrefs { it.copy(readerMode = v) }
             }
+            if (secondScreenAvailable) Toggle(
+                "Use the second screen",
+                "Open articles and videos on the other screen of your dual-screen device, keep the feed on this one.",
+                prefs.secondScreen,
+            ) { v -> onPrefs { it.copy(secondScreen = v) } }
         }
 
         Group("Notifications") {

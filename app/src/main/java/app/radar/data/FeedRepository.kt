@@ -2,7 +2,10 @@ package app.radar.data
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -40,20 +43,43 @@ class FeedRepository(private val context: Context, private val settings: Setting
     private val ogFile = File(dir, "og.json")
     private val refreshLock = Mutex()
 
-    private val _catalog = MutableStateFlow(loadCatalog())
+    private val _catalog = MutableStateFlow(Catalog())
     val catalog: StateFlow<Catalog> = _catalog.asStateFlow()
 
-    private val _items = MutableStateFlow(load(feedFile, ListSerializer(Item.serializer())) ?: emptyList())
+    private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items.asStateFlow()
 
-    private val _saved = MutableStateFlow(load(savedFile, ListSerializer(Item.serializer())) ?: emptyList())
+    private val _saved = MutableStateFlow<List<Item>>(emptyList())
     val saved: StateFlow<List<Item>> = _saved.asStateFlow()
 
-    private val _status = MutableStateFlow(load(statusFile, MapSerializer(String.serializer(), SourceStatus.serializer())) ?: emptyMap())
+    private val _status = MutableStateFlow<Map<String, SourceStatus>>(emptyMap())
     val status: StateFlow<Map<String, SourceStatus>> = _status.asStateFlow()
 
     /** Page images looked up from og:image, by item id. "" means "looked, found nothing". */
-    private val ogImages = (load(ogFile, MapSerializer(String.serializer(), String.serializer())) ?: emptyMap()).toMutableMap()
+    private val ogImages = HashMap<String, String>()
+
+    private val _ready = MutableStateFlow(false)
+    /** True once the cached feed has been read from disk. The splash screen waits for it. */
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+    private val loaded = CompletableDeferred<Unit>()
+
+    /** Reads the cached state off the main thread, so the first frame isn't blocked by JSON parsing. */
+    fun load(scope: CoroutineScope) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                _catalog.value = loadCatalog()
+                _items.value = load(feedFile, ListSerializer(Item.serializer())) ?: emptyList()
+                _saved.value = load(savedFile, ListSerializer(Item.serializer())) ?: emptyList()
+                _status.value = load(statusFile, MapSerializer(String.serializer(), SourceStatus.serializer())) ?: emptyMap()
+                synchronized(ogImages) { ogImages.putAll(load(ogFile, MapSerializer(String.serializer(), String.serializer())) ?: emptyMap()) }
+            } finally {
+                _ready.value = true
+                loaded.complete(Unit)
+            }
+        }
+    }
+
+    suspend fun awaitLoaded() = loaded.await()
 
     // ---------------------------------------------------------------- catalog
 
@@ -85,6 +111,7 @@ class FeedRepository(private val context: Context, private val settings: Setting
     // ---------------------------------------------------------------- refresh
 
     suspend fun refresh(): RefreshResult = refreshLock.withLock {
+        awaitLoaded()
         refreshCatalog()
         val prefs = settings.prefs.value
         val cat = _catalog.value
@@ -215,6 +242,7 @@ class FeedRepository(private val context: Context, private val settings: Setting
     // ---------------------------------------------------------------- saved
 
     fun toggleSaved(item: Item) {
+        if (!_ready.value) return
         _saved.update { list -> if (list.any { it.id == item.id }) list.filter { it.id != item.id } else listOf(item) + list }
         save(savedFile, ListSerializer(Item.serializer()), _saved.value)
     }

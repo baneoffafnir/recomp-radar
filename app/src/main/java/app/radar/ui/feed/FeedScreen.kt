@@ -67,6 +67,7 @@ import app.radar.data.Item
 import app.radar.data.Kind
 import app.radar.ui.ALL
 import app.radar.ui.FeedState
+import app.radar.ui.LocalLayout
 import app.radar.ui.components.Dot
 import app.radar.ui.components.categoryIcon
 import app.radar.ui.theme.categoryColor
@@ -89,6 +90,7 @@ fun FeedScreen(
     state: FeedState,
     read: Set<String>,
     savedIds: Set<String>,
+    selectedId: String?,
     newSince: Long,
     refreshing: Boolean,
     compact: Boolean,
@@ -101,6 +103,7 @@ fun FeedScreen(
         read = item.id in read,
         isNew = item.firstSeen > newSince && newSince > 0 && item.id !in read,
         saved = item.id in savedIds,
+        selected = item.id == selectedId,
     )
     var searching by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -161,8 +164,9 @@ private fun FeedList(
 ) {
     val now = System.currentTimeMillis()
     // Top story: the newest item with a picture from the last two days (not for releases or search).
-    val hero = remember(items, selected, searching, compact) {
-        if (searching || compact || selected == "releases") null
+    val short = LocalLayout.current.short
+    val hero = remember(items, selected, searching, compact, short) {
+        if (searching || compact || short || selected == "releases") null
         else items.firstOrNull { it.image != null && it.kind != Kind.Release && now - it.published < 2 * 86_400_000L }
     }
     val shelf = remember(items, selected, searching) {
@@ -244,7 +248,7 @@ private fun Header(
     onMarkAllRead: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(64.dp).padding(start = 18.dp, end = 6.dp),
+        Modifier.fillMaxWidth().height(if (LocalLayout.current.short) 52.dp else 64.dp).padding(start = 18.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (searching) {
@@ -267,9 +271,15 @@ private fun Header(
             )
             if (query.isNotEmpty()) IconButton(onClick = { onSearch("") }) { Icon(Icons.Rounded.Close, "Clear") }
         } else {
-            Image(painterResource(R.drawable.ic_logo), null, Modifier.size(30.dp))
+            val short = LocalLayout.current.short
+            Image(painterResource(R.drawable.ic_logo), null, Modifier.size(if (short) 26.dp else 30.dp))
             Spacer(Modifier.width(10.dp))
-            Text("Emu Radar", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            Text(
+                "Emu Radar",
+                style = if (short) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
             IconButton(onClick = onToggleSearch) { Icon(Icons.Rounded.Search, "Search") }
             IconButton(onClick = onMarkAllRead) { Icon(Icons.Rounded.DoneAll, "Mark all as read") }
             val spin = rememberInfiniteTransition(label = "spin")
@@ -292,7 +302,7 @@ private fun CategoryBar(categories: List<Category>, selected: String, onSelect: 
     LazyRow(
         state = rowState,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (LocalLayout.current.short) 2.dp else 6.dp),
     ) {
         item(key = ALL) {
             FilterChip(
