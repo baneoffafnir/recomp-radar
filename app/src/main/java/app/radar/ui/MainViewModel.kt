@@ -1,0 +1,133 @@
+package app.radar.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.radar.RadarApp
+import app.radar.data.Category
+import app.radar.data.Item
+import app.radar.data.Prefs
+import app.radar.work.CheckWorker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+const val ALL = "all"
+
+data class FeedState(
+    val categories: List<Category> = emptyList(),
+    val selected: String = ALL,
+    val items: List<Item> = emptyList(),
+    val query: String = "",
+)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val radar = app as RadarApp
+    val settings = radar.settings
+    val repository = radar.repository
+
+    val prefs: StateFlow<Prefs> = settings.prefs
+    val read: StateFlow<Set<String>> = settings.read
+    val saved = repository.saved
+    val status = repository.status
+    val catalog = repository.catalog
+
+    private val selected = MutableStateFlow(ALL)
+    private val query = MutableStateFlow("")
+
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages = _messages.asSharedFlow()
+
+    /** Items that arrived after the app was last opened count as new until they are read. */
+    val newSince: Long = radarLastVisit()
+
+    val feed: StateFlow<FeedState> = combine(repository.items, repository.catalog, prefs, selected, query) { items, cat, p, sel, q ->
+        val cats = cat.categories.filter { it.id !in p.hiddenCategories }
+        val catIds = cats.map { it.id }.toSet()
+        val sel2 = if (sel == ALL || sel in catIds) sel else ALL
+        val needle = q.trim()
+        FeedState(
+            categories = cats,
+            selected = sel2,
+            query = q,
+            items = items.filter { it.category in catIds && (sel2 == ALL || it.category == sel2) }
+                .filter {
+                    needle.isEmpty() || it.title.contains(needle, true) || it.sourceName.contains(needle, true) ||
+                        (it.summary?.contains(needle, true) == true)
+                },
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, FeedState())
+
+    private var refreshJob: Job? = null
+
+    init {
+        val stale = repository.items.value.isEmpty() ||
+            System.currentTimeMillis() - (repository.status.value.values.maxOfOrNull { it.checkedAt } ?: 0) > 20 * 60_000
+        if (stale) refresh(quiet = true)
+    }
+
+    private fun radarLastVisit(): Long {
+        val sp = getApplication<Application>().getSharedPreferences("visit", 0)
+        val last = sp.getLong("lastVisit", 0)
+        sp.edit().putLong("lastVisit", System.currentTimeMillis()).apply()
+        return last
+    }
+
+    fun select(category: String) { selected.value = category }
+
+    /** Steps through the category tabs, for the L1/R1 shoulder buttons. */
+    fun step(delta: Int) {
+        val ids = listOf(ALL) + feed.value.categories.map { it.id }
+        val i = ids.indexOf(feed.value.selected).coerceAtLeast(0)
+        selected.value = ids[(i + delta).mod(ids.size)]
+    }
+
+    fun search(q: String) { query.value = q }
+
+    fun refresh(quiet: Boolean = false) {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
+            _refreshing.value = true
+            try {
+                val r = repository.refresh()
+                if (r.failed > 0 && !quiet) _messages.tryEmit("${r.failed} of ${r.total} sources couldn't be reached")
+                else if (!quiet && r.fresh.isNotEmpty()) _messages.tryEmit("${r.fresh.size} new")
+            } catch (e: Exception) {
+                _messages.tryEmit("Refresh failed: ${e.message ?: "no connection"}")
+            } finally {
+                _refreshing.value = false
+            }
+            repository.resolveImages()
+        }
+    }
+
+    fun markRead(item: Item) = settings.markRead(item.id)
+    fun markAllRead() = settings.markAllRead(feed.value.items.map { it.id })
+    fun toggleSaved(item: Item) = repository.toggleSaved(item)
+
+    fun updatePrefs(change: (Prefs) -> Prefs) {
+        val before = prefs.value
+        settings.update(change)
+        val after = prefs.value
+        if (before.notifications != after.notifications || before.checkHours != after.checkHours) {
+            CheckWorker.schedule(getApplication(), after)
+        }
+        if (before.sourceOverrides != after.sourceOverrides || before.hiddenCategories != after.hiddenCategories) refresh(quiet = true)
+    }
+
+    fun refreshCatalog() = viewModelScope.launch {
+        repository.refreshCatalog(force = true)
+        _messages.tryEmit("Source list is up to date")
+        refresh(quiet = true)
+    }
+}

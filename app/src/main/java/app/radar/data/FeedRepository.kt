@@ -1,0 +1,256 @@
+package app.radar.data
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+data class RefreshResult(val fresh: List<Item>, val failed: Int, val total: Int)
+
+/**
+ * Fetches every enabled source, filters and merges the results and keeps them on disk, so the app opens
+ * instantly with the last known feed. Shared by the UI and the background check.
+ */
+class FeedRepository(private val context: Context, private val settings: Settings) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
+    private val dir = context.filesDir
+    private val feedFile = File(dir, "feed.json")
+    private val savedFile = File(dir, "saved.json")
+    private val statusFile = File(dir, "status.json")
+    private val catalogFile = File(dir, "catalog.json")
+    private val ogFile = File(dir, "og.json")
+    private val refreshLock = Mutex()
+
+    private val _catalog = MutableStateFlow(loadCatalog())
+    val catalog: StateFlow<Catalog> = _catalog.asStateFlow()
+
+    private val _items = MutableStateFlow(load(feedFile, ListSerializer(Item.serializer())) ?: emptyList())
+    val items: StateFlow<List<Item>> = _items.asStateFlow()
+
+    private val _saved = MutableStateFlow(load(savedFile, ListSerializer(Item.serializer())) ?: emptyList())
+    val saved: StateFlow<List<Item>> = _saved.asStateFlow()
+
+    private val _status = MutableStateFlow(load(statusFile, MapSerializer(String.serializer(), SourceStatus.serializer())) ?: emptyMap())
+    val status: StateFlow<Map<String, SourceStatus>> = _status.asStateFlow()
+
+    /** Page images looked up from og:image, by item id. "" means "looked, found nothing". */
+    private val ogImages = (load(ogFile, MapSerializer(String.serializer(), String.serializer())) ?: emptyMap()).toMutableMap()
+
+    // ---------------------------------------------------------------- catalog
+
+    private fun bundledCatalog(): Catalog =
+        json.decodeFromString(Catalog.serializer(), context.assets.open("sources.json").bufferedReader().readText())
+
+    private fun loadCatalog(): Catalog {
+        val bundled = bundledCatalog()
+        val remote = load(catalogFile, Catalog.serializer())
+        // A downloaded catalog wins only if this app version understands it.
+        return if (remote != null && remote.schema == bundled.schema && remote.sources.isNotEmpty()) remote else bundled
+    }
+
+    /** Pulls the latest source list from the repo, at most twice a day, so dead feeds can be fixed without a release. */
+    suspend fun refreshCatalog(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - settings.catalogCheckedAt < 12 * 3600_000L) return
+        runCatching {
+            val body = Http.get(context, CATALOG_URL)
+            val remote = json.decodeFromString(Catalog.serializer(), body)
+            if (remote.schema == bundledCatalog().schema && remote.categories.isNotEmpty() && remote.sources.isNotEmpty()) {
+                withContext(Dispatchers.IO) { catalogFile.writeText(body) }
+                _catalog.value = remote
+            }
+            settings.catalogCheckedAt = now
+        }.onFailure { Log.i(TAG, "catalog update skipped: ${it.message}") }
+    }
+
+    // ---------------------------------------------------------------- refresh
+
+    suspend fun refresh(): RefreshResult = refreshLock.withLock {
+        refreshCatalog()
+        val prefs = settings.prefs.value
+        val cat = _catalog.value
+        val sources = cat.sources.filter { prefs.isEnabled(it) && it.category !in prefs.hiddenCategories }
+        val now = System.currentTimeMillis()
+
+        // Several sources may share one feed URL with different filters: fetch it once.
+        val gate = Semaphore(6)
+        val bodies = HashMap<String, kotlinx.coroutines.Deferred<Result<List<Entry>>>>()
+        val results = coroutineScope {
+            sources.map { src ->
+                val key = requestUrl(src)
+                val deferred = synchronized(bodies) {
+                    bodies.getOrPut(key) { async(Dispatchers.IO) { gate.withPermit { runCatching { fetch(src, key) } } } }
+                }
+                async { src to deferred.await().map { entries -> filter(src, entries, now) } }
+            }.awaitAll()
+        }
+
+        val previous = _items.value.associateBy { it.id }
+        val firstRun = previous.isEmpty()
+        val statuses = _status.value.toMutableMap()
+        val merged = LinkedHashMap<String, Item>()
+        val okSources = HashSet<String>()
+        var failed = 0
+        for ((src, res) in results) {
+            res.onSuccess { list ->
+                okSources += src.id
+                statuses[src.id] = SourceStatus(true, list.size, now)
+                for (item in list) if (item.id !in merged) {
+                    val seen = previous[item.id]?.firstSeen ?: if (firstRun) 0 else now
+                    merged[item.id] = item.copy(firstSeen = seen, image = item.image ?: ogImages[item.id]?.ifEmpty { null })
+                }
+            }.onFailure { e ->
+                failed++
+                statuses[src.id] = SourceStatus(false, 0, now, e.message ?: e.javaClass.simpleName)
+                Log.w(TAG, "${src.id}: ${e.message}")
+            }
+        }
+        // Keep what failed sources showed last time, so one flaky feed doesn't empty a category.
+        val enabledIds = sources.map { it.id }.toSet()
+        for (old in previous.values) if (old.sourceId in enabledIds && old.sourceId !in okSources && old.id !in merged) merged[old.id] = old
+
+        val list = merged.values.sortedByDescending { it.published }
+        val fresh = if (firstRun) emptyList() else list.filter { it.id !in previous }
+        _items.value = list
+        _status.value = statuses
+        withContext(Dispatchers.IO) {
+            save(feedFile, ListSerializer(Item.serializer()), list)
+            save(statusFile, MapSerializer(String.serializer(), SourceStatus.serializer()), statuses)
+        }
+        RefreshResult(fresh, failed, sources.size)
+    }
+
+    private fun requestUrl(src: Source): String = when (src.type) {
+        "github_search" -> {
+            val since = LocalDate.now(ZoneOffset.UTC).minusDays(src.createdDays.toLong())
+            val q = "${src.query} created:>$since stars:>=${src.minStars}".trim()
+            "https://api.github.com/search/repositories?q=${URLEncoder.encode(q, "UTF-8")}&sort=stars&order=desc&per_page=30"
+        }
+        else -> src.url
+    }
+
+    private suspend fun fetch(src: Source, url: String): List<Entry> = when (src.type) {
+        "github_search" -> GitHubSearchParser.parse(Http.get(context, url, accept = "application/vnd.github+json"))
+        else -> RssParser.parse(Http.get(context, url, accept = "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8"))
+    }
+
+    private fun filter(src: Source, entries: List<Entry>, now: Long): List<Item> {
+        val include = src.include?.let { Regex(it, RegexOption.IGNORE_CASE) }
+        val exclude = src.exclude?.let { Regex(it, RegexOption.IGNORE_CASE) }
+        val oldest = now - src.maxAgeDays * 86_400_000L
+        val kind = if (src.type == "github_search") Kind.Repo else Kind.of(src.kind)
+        return entries.asSequence()
+            .filter { include == null || include.containsMatchIn(it.title) }
+            .filter { exclude == null || !exclude.containsMatchIn(it.title) }
+            .filter { it.published == 0L || it.published >= oldest }
+            .filter { !(src.noShorts && "/shorts/" in it.url) }
+            .take(src.limit)
+            .map { e ->
+                // Google News appends " - Publisher" to every headline: show the publisher as the source.
+                val via = if ("news.google.com" in src.url) GNEWS_SUFFIX.find(e.title) else null
+                val headline = via?.let { e.title.substring(0, it.range.first).trim() } ?: e.title
+                val sourceName = via?.groupValues?.get(1)?.trim() ?: src.name
+                val title = if (kind == Kind.Release && !headline.contains(src.name, ignoreCase = true)) "${src.name} $headline" else headline
+                Item(
+                    id = idOf(e.url),
+                    title = title,
+                    url = e.url,
+                    sourceId = src.id,
+                    sourceName = sourceName,
+                    category = src.category,
+                    kind = kind,
+                    published = if (e.published > 0) e.published else now,
+                    // YouTube's hqdefault has letterbox bars; hq720 is the clean 16:9 frame.
+                    image = e.image?.replace(YT_HQ, "/hq720.jpg") ?: githubImage(e.url),
+                    summary = e.summary,
+                    stars = e.stars,
+                )
+            }.toList()
+    }
+
+    // ---------------------------------------------------------------- images
+
+    /** Looks up og:image for items whose feed carried no picture. Runs after a refresh, a few pages at a time. */
+    suspend fun resolveImages(limit: Int = 60) = coroutineScope {
+        val gate = Semaphore(4)
+        val todo = _items.value.asSequence()
+            .filter { it.image == null && it.kind == Kind.Article && it.id !in ogImages && "news.google.com" !in it.url }
+            .take(limit).toList()
+        if (todo.isEmpty()) return@coroutineScope
+        todo.map { item ->
+            async(Dispatchers.IO) {
+                gate.withPermit {
+                    val img = runCatching { OG.find(Http.get(context, item.url, accept = "text/html", maxBytes = 192 * 1024)) }.getOrNull()
+                    synchronized(ogImages) { ogImages[item.id] = img ?: "" }
+                    if (img != null) _items.update { list -> list.map { if (it.id == item.id) it.copy(image = img) else it } }
+                }
+            }
+        }.awaitAll()
+        withContext(Dispatchers.IO) {
+            val trimmed = synchronized(ogImages) { ogImages.entries.toList().takeLast(1500).associate { it.key to it.value } }
+            save(ogFile, MapSerializer(String.serializer(), String.serializer()), trimmed)
+            save(feedFile, ListSerializer(Item.serializer()), _items.value)
+        }
+    }
+
+    // ---------------------------------------------------------------- saved
+
+    fun toggleSaved(item: Item) {
+        _saved.update { list -> if (list.any { it.id == item.id }) list.filter { it.id != item.id } else listOf(item) + list }
+        save(savedFile, ListSerializer(Item.serializer()), _saved.value)
+    }
+
+    // ---------------------------------------------------------------- io
+
+    private fun <T> load(file: File, serializer: kotlinx.serialization.KSerializer<T>): T? =
+        if (!file.exists()) null else runCatching { json.decodeFromString(serializer, file.readText()) }
+            .onFailure { Log.w(TAG, "could not read ${file.name}", it) }.getOrNull()
+
+    private fun <T> save(file: File, serializer: kotlinx.serialization.KSerializer<T>, value: T) {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(json.encodeToString(serializer, value))
+        tmp.renameTo(file)
+    }
+
+    companion object {
+        private const val TAG = "FeedRepository"
+        const val CATALOG_URL = "https://raw.githubusercontent.com/baneoffafnir/recomp-radar/main/catalog/sources.json"
+        private val OG = object {
+            val re = Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)(?::src)?["'][^>]*>""", RegexOption.IGNORE_CASE)
+            val content = Regex("""content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            fun find(html: String): String? = re.findAll(html).firstNotNullOfOrNull { m ->
+                content.find(m.value)?.groupValues?.get(1)?.replace("&amp;", "&")?.takeIf { it.startsWith("https://") }
+            }
+        }
+
+        fun idOf(url: String): String {
+            var h = -0x340d631b7bdddcdbL // FNV-1a 64
+            for (c in url.trim().removeSuffix("/")) { h = h xor c.code.toLong(); h *= 0x100000001b3L }
+            return java.lang.Long.toHexString(h)
+        }
+
+        private val YT_HQ = Regex("""/hqdefault\.jpg$""")
+        private val GNEWS_SUFFIX = Regex("""\s+-\s+([^-]{2,60})$""")
+        private val GH = Regex("""^https://github\.com/([^/]+/[^/]+)""")
+        fun githubImage(url: String): String? = GH.find(url)?.let { "https://opengraph.githubassets.com/1/${it.groupValues[1]}" }
+    }
+}
