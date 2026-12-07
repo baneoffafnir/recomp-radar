@@ -110,7 +110,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _refreshing.value = false
             }
-            repository.resolveImages()
+            repository.resolvePages()
         }
     }
 

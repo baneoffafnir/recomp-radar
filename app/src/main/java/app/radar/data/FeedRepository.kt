@@ -41,6 +41,7 @@ class FeedRepository(private val context: Context, private val settings: Setting
     private val statusFile = File(dir, "status.json")
     private val catalogFile = File(dir, "catalog.json")
     private val ogFile = File(dir, "og.json")
+    private val ogDescFile = File(dir, "og-desc.json")
     private val refreshLock = Mutex()
 
     private val _catalog = MutableStateFlow(Catalog())
@@ -57,6 +58,8 @@ class FeedRepository(private val context: Context, private val settings: Setting
 
     /** Page images looked up from og:image, by item id. "" means "looked, found nothing". */
     private val ogImages = HashMap<String, String>()
+    /** Page descriptions (og:description) for items whose feed carried no summary. */
+    private val ogDescriptions = HashMap<String, String>()
 
     private val _ready = MutableStateFlow(false)
     /** True once the cached feed has been read from disk. The splash screen waits for it. */
@@ -72,6 +75,7 @@ class FeedRepository(private val context: Context, private val settings: Setting
                 _saved.value = load(savedFile, ListSerializer(Item.serializer())) ?: emptyList()
                 _status.value = load(statusFile, MapSerializer(String.serializer(), SourceStatus.serializer())) ?: emptyMap()
                 synchronized(ogImages) { ogImages.putAll(load(ogFile, MapSerializer(String.serializer(), String.serializer())) ?: emptyMap()) }
+                synchronized(ogDescriptions) { ogDescriptions.putAll(load(ogDescFile, MapSerializer(String.serializer(), String.serializer())) ?: emptyMap()) }
             } finally {
                 _ready.value = true
                 loaded.complete(Unit)
@@ -143,7 +147,11 @@ class FeedRepository(private val context: Context, private val settings: Setting
                 statuses[src.id] = SourceStatus(true, list.size, now)
                 for (item in list) if (item.id !in merged) {
                     val seen = previous[item.id]?.firstSeen ?: if (firstRun) 0 else now
-                    merged[item.id] = item.copy(firstSeen = seen, image = item.image ?: ogImages[item.id]?.ifEmpty { null })
+                    merged[item.id] = item.copy(
+                        firstSeen = seen,
+                        image = item.image ?: ogImages[item.id]?.ifEmpty { null },
+                        summary = item.summary ?: ogDescriptions[item.id]?.ifEmpty { null },
+                    )
                 }
             }.onFailure { e ->
                 failed++
@@ -208,7 +216,9 @@ class FeedRepository(private val context: Context, private val settings: Setting
                     published = if (e.published > 0) e.published else now,
                     // YouTube's hqdefault has letterbox bars; hq720 is the clean 16:9 frame.
                     image = e.image?.replace(YT_HQ, "/hq720.jpg") ?: githubImage(e.url),
-                    summary = e.summary,
+                    summary = e.summary?.let { sum ->
+                        sum.removePrefix(e.title).trim().trimStart(':', '-', '–', '—', ' ').takeIf { it.length >= 30 }
+                    },
                     stars = e.stars,
                 )
             }.toList()
@@ -216,25 +226,36 @@ class FeedRepository(private val context: Context, private val settings: Setting
 
     // ---------------------------------------------------------------- images
 
-    /** Looks up og:image for items whose feed carried no picture. Runs after a refresh, a few pages at a time. */
-    suspend fun resolveImages(limit: Int = 60) = coroutineScope {
+    /**
+     * Fills in picture and short description from the article page (og:image / og:description) for items whose feed
+     * had none. Runs after a refresh, a few pages at a time; results are cached so every page is fetched once.
+     */
+    suspend fun resolvePages(limit: Int = 60) = coroutineScope {
         val gate = Semaphore(4)
         val todo = _items.value.asSequence()
-            .filter { it.image == null && it.kind == Kind.Article && it.id !in ogImages && "news.google.com" !in it.url }
+            .filter { it.kind == Kind.Article && "news.google.com" !in it.url }
+            .filter { (it.image == null && it.id !in ogImages) || (it.summary == null && it.id !in ogDescriptions) }
             .take(limit).toList()
         if (todo.isEmpty()) return@coroutineScope
         todo.map { item ->
             async(Dispatchers.IO) {
                 gate.withPermit {
-                    val img = runCatching { OG.find(Http.get(context, item.url, accept = "text/html", maxBytes = 192 * 1024)) }.getOrNull()
+                    val html = runCatching { Http.get(context, item.url, accept = "text/html", maxBytes = 192 * 1024) }.getOrNull()
+                    val img = html?.let { OG.image(it) }
+                    val desc = html?.let { OG.description(it) }
                     synchronized(ogImages) { ogImages[item.id] = img ?: "" }
-                    if (img != null) _items.update { list -> list.map { if (it.id == item.id) it.copy(image = img) else it } }
+                    synchronized(ogDescriptions) { ogDescriptions[item.id] = desc ?: "" }
+                    if (img != null || desc != null) _items.update { list ->
+                        list.map { if (it.id == item.id) it.copy(image = it.image ?: img, summary = it.summary ?: desc) else it }
+                    }
                 }
             }
         }.awaitAll()
         withContext(Dispatchers.IO) {
-            val trimmed = synchronized(ogImages) { ogImages.entries.toList().takeLast(1500).associate { it.key to it.value } }
-            save(ogFile, MapSerializer(String.serializer(), String.serializer()), trimmed)
+            val images = synchronized(ogImages) { ogImages.entries.toList().takeLast(1500).associate { it.key to it.value } }
+            val descs = synchronized(ogDescriptions) { ogDescriptions.entries.toList().takeLast(1500).associate { it.key to it.value } }
+            save(ogFile, MapSerializer(String.serializer(), String.serializer()), images)
+            save(ogDescFile, MapSerializer(String.serializer(), String.serializer()), descs)
             save(feedFile, ListSerializer(Item.serializer()), _items.value)
         }
     }
@@ -263,10 +284,15 @@ class FeedRepository(private val context: Context, private val settings: Setting
         private const val TAG = "FeedRepository"
         const val CATALOG_URL = "https://raw.githubusercontent.com/baneoffafnir/recomp-radar/main/catalog/sources.json"
         private val OG = object {
-            val re = Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)(?::src)?["'][^>]*>""", RegexOption.IGNORE_CASE)
-            val content = Regex("""content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-            fun find(html: String): String? = re.findAll(html).firstNotNullOfOrNull { m ->
-                content.find(m.value)?.groupValues?.get(1)?.replace("&amp;", "&")?.takeIf { it.startsWith("https://") }
+            val imageTag = Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)(?::src)?["'][^>]*>""", RegexOption.IGNORE_CASE)
+            val descTag = Regex("""<meta[^>]+(?:property|name)=["'](?:og:description|twitter:description|description)["'][^>]*>""", RegexOption.IGNORE_CASE)
+            val content = Regex("""content=["]([^"]+)["]|content=[']([^']+)[']""", RegexOption.IGNORE_CASE)
+            fun value(tag: String) = content.find(tag)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
+            fun image(html: String): String? = imageTag.findAll(html).firstNotNullOfOrNull { m ->
+                value(m.value)?.replace("&amp;", "&")?.takeIf { it.startsWith("https://") }
+            }
+            fun description(html: String): String? = descTag.findAll(html).firstNotNullOfOrNull { m ->
+                value(m.value)?.let { RssParser.clean(it) }?.takeIf { it.length >= 40 }?.take(280)
             }
         }
 

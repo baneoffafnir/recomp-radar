@@ -88,7 +88,7 @@ fun SettingsScreen(
             Toggle("Wallpaper colors", "Use Material You colors instead of the Emu Radar palette", prefs.dynamicColor) { v ->
                 onPrefs { it.copy(dynamicColor = v) }
             }
-            Toggle("Compact list", "Smaller rows without pictures", prefs.compactCards) { v -> onPrefs { it.copy(compactCards = v) } }
+            Toggle("Compact list", "Headlines only, without pictures and descriptions", prefs.compactCards) { v -> onPrefs { it.copy(compactCards = v) } }
         }
 
         Group("Reading") {

@@ -36,7 +36,7 @@
 Recomp Radar is now **Emu Radar**: rebuilt from scratch for everyone who follows the emulation scene, not just one device.
 
 - **Six topics:** Emulation, Handhelds, Recomps & Ports, Retro Gaming, Releases and Videos, from more than 50 hand-picked sources.
-- **New look:** dark-first design with a top story, a shelf of the latest emulator releases, day sections and big video cards.
+- **New look:** dark-first story cards with headline, short description and a large picture, plus a top story, a shelf of the latest emulator releases and big video cards.
 - **Reader view:** articles open as clean text without ads or pop-ups. One tap opens the original instead.
 - **Your feed, your sources:** switch whole topics or single sites on and off. See at a glance which feeds work.
 - **Self-updating source list:** dead or moved feeds are fixed in this repo and reach the app without an update.

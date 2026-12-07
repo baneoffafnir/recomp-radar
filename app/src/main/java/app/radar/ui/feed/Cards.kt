@@ -95,97 +95,141 @@ private fun MetaLine(item: Item, info: CardInfo, color: Color, modifier: Modifie
 
 private fun titleAlpha(read: Boolean) = if (read) 0.55f else 1f
 
-/** Large picture card for the top story. */
+/** Top story: big picture, then headline and description on the card. */
 @Composable
 fun HeroCard(item: Item, info: CardInfo, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
     val color = categoryColor(info.category?.color ?: "#2EE6A6")
     val shape = MaterialTheme.shapes.large
-    Box(
+    Column(
         modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 10f)
             .cardClick(onClick, onLongClick, shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        Thumb(item.image, color, categoryIcon(info.category?.icon ?: ""), Modifier.fillMaxSize(), shape, 48.dp)
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.10f), 0.22f to Color.Transparent, 0.48f to Color.Black.copy(alpha = 0.58f), 1f to Color.Black.copy(alpha = 0.96f))
+        Box {
+            Thumb(
+                item.image, color, categoryIcon(info.category?.icon ?: ""),
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f), RoundedCornerShape(0.dp), 48.dp,
             )
-        )
-        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.align(Alignment.TopStart).padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Pill((info.category?.title ?: "").uppercase(), color, filled = true)
                 if (info.isNew) Pill("NEW", Brand, filled = true)
             }
-            Spacer(Modifier.height(10.dp))
+            if (item.kind == Kind.Video) PlayBadge(Modifier.align(Alignment.Center))
+        }
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp)) {
+            MetaLine(item, info.copy(isNew = false), color)
+            Spacer(Modifier.height(8.dp))
             Text(
                 item.title,
                 style = MaterialTheme.typography.headlineSmall,
-                color = Color.White.copy(alpha = titleAlpha(info.read)),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "${item.sourceName} · ${ago(item.published)}",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.72f),
-            )
-        }
-        if (item.kind == Kind.Video) PlayBadge(Modifier.align(Alignment.Center))
-    }
-}
-
-/** Default list row: text left, square picture right. */
-@Composable
-fun ArticleRow(item: Item, info: CardInfo, compact: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
-    val color = categoryColor(info.category?.color ?: "#2EE6A6")
-    val shape = MaterialTheme.shapes.medium
-    Row(
-        modifier
-            .fillMaxWidth()
-            .cardClick(onClick, onLongClick, shape)
-            .then(if (info.selected) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Column(Modifier.weight(1f)) {
-            MetaLine(item, info, color)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                item.title,
-                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = titleAlpha(info.read)),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!compact && item.kind == Kind.Repo && item.summary != null) {
-                Spacer(Modifier.height(4.dp))
+            item.summary?.let { summary ->
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    item.summary,
-                    style = MaterialTheme.typography.bodySmall,
+                    summary,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (item.stars != null) {
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Star, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text(compactNumber(item.stars), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * Default story card: source line, headline next to a large picture, then a short description across the full
+ * width. In compact mode a slim text-only row.
+ */
+@Composable
+fun ArticleRow(item: Item, info: CardInfo, compact: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (compact) return CompactRow(item, info, onClick, onLongClick, modifier)
+    val color = categoryColor(info.category?.color ?: "#2EE6A6")
+    val shape = MaterialTheme.shapes.large
+    val wideThumb = item.kind == Kind.Repo || item.kind == Kind.Video
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .cardClick(onClick, onLongClick, shape)
+            .background(
+                if (info.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                else MaterialTheme.colorScheme.surfaceContainer
+            )
+            .padding(14.dp)
+    ) {
+        MetaLine(item, info, color)
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 23.sp),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = titleAlpha(info.read)),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.stars != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Star, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(compactNumber(item.stars), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-        }
-        if (!compact) {
             Spacer(Modifier.width(14.dp))
-            val thumbMod = if (item.kind == Kind.Repo || item.kind == Kind.Video) Modifier.width(128.dp).height(72.dp) else Modifier.size(84.dp)
             Box {
-                Thumb(item.image, color, categoryIcon(info.category?.icon ?: ""), thumbMod, MaterialTheme.shapes.small)
+                Thumb(
+                    item.image, color, categoryIcon(info.category?.icon ?: ""),
+                    if (wideThumb) Modifier.width(150.dp).height(84.dp) else Modifier.size(112.dp),
+                    MaterialTheme.shapes.medium,
+                    iconSize = 34.dp,
+                )
                 if (item.kind == Kind.Video) PlayBadge(Modifier.align(Alignment.Center), small = true)
             }
         }
+        val summary = item.summary
+        if (summary != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (info.read) 0.7f else 1f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Slim text-only row for the compact list setting. */
+@Composable
+private fun CompactRow(item: Item, info: CardInfo, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier) {
+    val color = categoryColor(info.category?.color ?: "#2EE6A6")
+    Column(
+        modifier
+            .fillMaxWidth()
+            .cardClick(onClick, onLongClick, MaterialTheme.shapes.medium)
+            .then(if (info.selected) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        MetaLine(item, info, color)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            item.title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = titleAlpha(info.read)),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -210,6 +254,16 @@ fun VideoCard(item: Item, info: CardInfo, onClick: () -> Unit, onLongClick: () -
             )
             Spacer(Modifier.height(4.dp))
             MetaLine(item, info, color)
+            item.summary?.let { summary ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
