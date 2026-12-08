@@ -182,15 +182,26 @@ class FeedRepository(private val context: Context, private val settings: Setting
         val cat = _catalog.value
         val sources = cat.sources.filter { prefs.isEnabled(it) && it.category !in prefs.hiddenCategories }
         val now = System.currentTimeMillis()
+        val started = android.os.SystemClock.elapsedRealtime()
 
         // Several sources may share one feed URL with different filters: fetch it once.
-        val gate = Semaphore(6)
+        val gate = Semaphore(PARALLEL)
         val bodies = HashMap<String, kotlinx.coroutines.Deferred<Result<List<Entry>>>>()
         val results = coroutineScope {
             sources.map { src ->
                 val key = requestUrl(src)
                 val deferred = synchronized(bodies) {
-                    bodies.getOrPut(key) { async(Dispatchers.IO) { gate.withPermit { runCatching { fetch(src, key) } } } }
+                    bodies.getOrPut(key) {
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                val t = android.os.SystemClock.elapsedRealtime()
+                                runCatching { fetch(src, key) }.also {
+                                    val ms = android.os.SystemClock.elapsedRealtime() - t
+                                    if (ms > 3000) Log.i(TAG, "${src.id} took $ms ms")
+                                }
+                            }
+                        }
+                    }
                 }
                 async { src to deferred.await().map { entries -> filter(src, entries, now) } }
             }.awaitAll()
@@ -224,6 +235,11 @@ class FeedRepository(private val context: Context, private val settings: Setting
         val enabledIds = sources.map { it.id }.toSet()
         for (old in previous.values) if (old.sourceId in enabledIds && old.sourceId !in okSources && old.id !in merged) merged[old.id] = old
 
+        // Google News often lists a story we already have straight from its site: keep the direct one.
+        val viaNews = sources.filter { "news.google.com" in it.url }.map { it.id }.toSet()
+        val direct = merged.values.filter { it.sourceId !in viaNews }.map { titleKey(it.title) }.toSet()
+        merged.values.removeAll { it.sourceId in viaNews && titleKey(it.title) in direct }
+
         val list = merged.values.sortedByDescending { it.published }
         val fresh = if (firstRun) emptyList() else list.filter { it.id !in previous }
         _items.value = list
@@ -232,6 +248,7 @@ class FeedRepository(private val context: Context, private val settings: Setting
             save(feedFile, ListSerializer(Item.serializer()), list)
             save(statusFile, MapSerializer(String.serializer(), SourceStatus.serializer()), statuses)
         }
+        Log.i(TAG, "refreshed ${sources.size} sources in ${android.os.SystemClock.elapsedRealtime() - started} ms, ${fresh.size} new")
         RefreshResult(fresh, failed, sources.size)
     }
 
@@ -245,8 +262,10 @@ class FeedRepository(private val context: Context, private val settings: Setting
     }
 
     private suspend fun fetch(src: Source, url: String): List<Entry> = when (src.type) {
-        "github_search" -> GitHubSearchParser.parse(Http.get(context, url, accept = "application/vnd.github+json"))
-        else -> FeedParser.parse(Http.get(context, url, accept = "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8"))
+        "github_search" -> GitHubSearchParser.parse(Http.get(context, url, accept = "application/vnd.github+json", timeoutSeconds = FEED_TIMEOUT))
+        else -> FeedParser.parse(
+            Http.get(context, url, accept = "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8", timeoutSeconds = FEED_TIMEOUT)
+        )
     }
 
     private fun filter(src: Source, entries: List<Entry>, now: Long): List<Item> {
@@ -344,6 +363,10 @@ class FeedRepository(private val context: Context, private val settings: Setting
     companion object {
         private const val TAG = "FeedRepository"
         const val MAX_OWN = 50
+        /** Feeds fetched at once. Requests are small; most of the time is spent waiting on the server. */
+        private const val PARALLEL = 12
+        /** A slow feed must not hold up the whole refresh; it keeps what it showed last time. */
+        private const val FEED_TIMEOUT = 12L
         val MY_CATEGORY = Category(MY_SOURCES, "My sources", "#FF5C8A", "rss", "Feeds you added yourself. They stay on this device.")
         const val CATALOG_URL = "https://raw.githubusercontent.com/baneoffafnir/recomp-radar/main/catalog/sources.json"
         private val OG = object {
@@ -358,6 +381,9 @@ class FeedRepository(private val context: Context, private val settings: Setting
                 value(m.value)?.let { RssParser.clean(it) }?.takeIf { it.length >= 40 }?.take(280)
             }
         }
+
+        private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
+        private fun titleKey(title: String) = title.lowercase().replace(NON_WORD, "").take(60)
 
         fun idOf(url: String): String {
             var h = -0x340d631b7bdddcdbL // FNV-1a 64

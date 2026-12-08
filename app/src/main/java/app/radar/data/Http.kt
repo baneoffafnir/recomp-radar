@@ -33,13 +33,15 @@ object Http {
     /** A fetched document and the URL it finally came from (after redirects). */
     class Page(val url: String, val body: String, val contentType: String)
 
-    suspend fun get(context: Context, url: String, accept: String? = null, maxBytes: Long = MAX_BYTES): String =
-        fetch(context, url, accept, maxBytes).body
+    suspend fun get(context: Context, url: String, accept: String? = null, maxBytes: Long = MAX_BYTES, timeoutSeconds: Long? = null): String =
+        fetch(context, url, accept, maxBytes, timeoutSeconds).body
 
-    suspend fun fetch(context: Context, url: String, accept: String? = null, maxBytes: Long = MAX_BYTES): Page =
+    suspend fun fetch(context: Context, url: String, accept: String? = null, maxBytes: Long = MAX_BYTES, timeoutSeconds: Long? = null): Page =
         withContext(Dispatchers.IO) {
             val req = Request.Builder().url(url).apply { if (accept != null) header("Accept", accept) }.build()
-            client(context).newCall(req).execute().use { res ->
+            val call = client(context).newCall(req)
+            if (timeoutSeconds != null) call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
+            call.execute().use { res ->
                 if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
                 val source = res.body.source()
                 source.request(maxBytes)
