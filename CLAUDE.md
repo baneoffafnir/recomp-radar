@@ -49,7 +49,10 @@ app/src/main/java/app/radar/
   RadarApp.kt            Application: Settings + FeedRepository singletons, notification channel, Coil loader
   MainActivity.kt        Splash, edge-to-edge, notification permission, controller keys (L1/R1/Y)
   data/Models.kt         Catalog, Category, Source, Item, Kind, SourceStatus (kotlinx.serialization)
-  data/Parsers.kt        RSS/Atom (XmlPullParser) and GitHub search parsing -> Entry
+  data/Parsers.kt        RSS/Atom (XmlPullParser), JSON Feed and GitHub search parsing -> Entry
+  data/FeedFinder.kt     Pasted link/search term -> feed URL (site autodiscovery, GitHub/GitLab/Forgejo, YouTube, Reddit,
+                         Mastodon, Bluesky, Steam, Google News)
+  data/Opml.kt           OPML export/import of own sources
   data/FeedRepository.kt Fetch (6 parallel, one request per URL), filter, merge, persist JSON in filesDir,
                          og:image lookup, saved items, remote catalog refresh
   data/Settings.kt       SharedPreferences-backed Prefs StateFlow, read markers
@@ -74,6 +77,13 @@ its `schema` equals the bundled one. So:
 - Changing the catalog format in an incompatible way: bump `schema` in both the JSON and the app together.
 - Verify every new feed URL with curl before adding it. Prefer official feeds and GitHub `releases.atom`.
 - Never add sources that link to ROMs, BIOS files or piracy.
+
+### Own sources
+
+Users can add their own feeds (Sources → Add source, or Share → Emu Radar). They are `Source`s with an `user:` id
+prefix, stored in `filesDir/user_sources.json`, mixed into `FeedRepository.catalog` and never uploaded. The virtual
+topic `mine` ("My sources") appears only when used. Own sources notify per source (`notify`), not per topic.
+Rules for the catalog and the user-facing FAQ live in `docs/SOURCES.md`; keep it in sync with the app.
 
 ### Items
 

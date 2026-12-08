@@ -6,7 +6,15 @@ import androidx.lifecycle.viewModelScope
 import app.radar.RadarApp
 import app.radar.data.Category
 import app.radar.data.Item
+import app.radar.data.FeedFinder
+import app.radar.data.Found
+import app.radar.data.FeedRepository
+import app.radar.data.OWN_PREFIX
 import app.radar.data.Prefs
+import app.radar.data.Source
+import app.radar.data.isOwn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.radar.work.CheckWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -38,6 +46,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val saved = repository.saved
     val status = repository.status
     val catalog = repository.catalog
+    val own = repository.own
+    private val finder = FeedFinder(app)
+
+    /** A link shared to the app ("Share → Emu Radar"), waiting to be added as a source. */
+    private val _sharedLink = MutableStateFlow<String?>(null)
+    val sharedLink: StateFlow<String?> = _sharedLink.asStateFlow()
+    fun shareLink(text: String?) { if (!text.isNullOrBlank()) _sharedLink.value = text }
+    fun consumeSharedLink() { _sharedLink.value = null }
 
     private val selected = MutableStateFlow(ALL)
     private val query = MutableStateFlow("")
@@ -126,6 +142,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             CheckWorker.schedule(getApplication(), after)
         }
         if (before.sourceOverrides != after.sourceOverrides || before.hiddenCategories != after.hiddenCategories) refresh(quiet = true)
+    }
+
+    // ---------------------------------------------------------------- own sources
+
+    suspend fun find(input: String): Found = finder.find(input)
+
+    fun addSource(found: Found, name: String, category: String, include: String?, exclude: String?, notify: Boolean): Boolean {
+        // Already in the catalog: switch that one on instead of keeping a copy.
+        val known = catalog.value.sources.firstOrNull { !it.isOwn && it.url.trimEnd('/') == found.feedUrl.trimEnd('/') }
+        if (known != null) {
+            settings.update {
+                it.copy(
+                    sourceOverrides = it.sourceOverrides + (known.id to true),
+                    hiddenCategories = it.hiddenCategories - known.category,
+                )
+            }
+            val topic = catalog.value.categories.firstOrNull { it.id == known.category }?.title ?: known.category
+            _messages.tryEmit("Already included: ${known.name} in $topic")
+            refresh(quiet = true)
+            return true
+        }
+        val src = Source(
+            id = OWN_PREFIX + FeedRepository.idOf(found.feedUrl + "#" + category),
+            category = category,
+            name = name.trim().ifEmpty { found.name },
+            url = found.feedUrl,
+            site = found.site,
+            kind = found.kind,
+            include = include?.trim()?.ifEmpty { null },
+            exclude = exclude?.trim()?.ifEmpty { null },
+            limit = 15,
+            // Picked on purpose, so slow feeds still show their latest posts.
+            maxAgeDays = 365,
+            noShorts = found.kind == "video",
+            notify = notify,
+        )
+        val ok = repository.addOwn(src)
+        if (!ok) {
+            _messages.tryEmit(
+                if (own.value.size >= FeedRepository.MAX_OWN) "You can add up to ${FeedRepository.MAX_OWN} sources"
+                else "This source is already in that topic"
+            )
+            return false
+        }
+        if (notify && !prefs.value.notifications) _messages.tryEmit("Turn on notifications in Settings to get them")
+        // Hidden topics don't refresh; showing the new source right away is what people expect.
+        if (category in prefs.value.hiddenCategories) settings.update { it.copy(hiddenCategories = it.hiddenCategories - category) }
+        _messages.tryEmit("Added ${src.name}")
+        refresh(quiet = true)
+        return true
+    }
+
+    fun removeSource(id: String) = repository.removeOwn(id)
+
+    fun setSourceNotify(id: String, on: Boolean) {
+        repository.updateOwn(id) { it.copy(notify = on) }
+        if (on && !prefs.value.notifications) _messages.tryEmit("Turn on notifications in Settings to get them")
+    }
+
+    fun exportSources(uri: android.net.Uri) = viewModelScope.launch {
+        val ok = runCatching {
+            withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use {
+                    it.write(repository.exportOpml().toByteArray())
+                }
+            }
+        }.isSuccess
+        _messages.tryEmit(if (ok) "Exported ${own.value.size} sources" else "Couldn't write the file")
+    }
+
+    fun importSources(uri: android.net.Uri) = viewModelScope.launch {
+        val added = runCatching {
+            val text = withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+            }
+            repository.importOpml(text)
+        }.getOrElse {
+            _messages.tryEmit("That file isn't an OPML file")
+            return@launch
+        }
+        _messages.tryEmit(if (added == 0) "No new sources in that file" else "Added $added sources")
+        if (added > 0) refresh(quiet = true)
     }
 
     fun refreshCatalog() = viewModelScope.launch {

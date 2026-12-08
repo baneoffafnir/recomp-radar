@@ -1,0 +1,41 @@
+name: Suggest a source
+description: Add a site, channel or project to the default catalog
+title: "Source: "
+labels: [source]
+body:
+  - type: input
+    id: link
+    attributes:
+      label: Link
+      description: Website, feed, GitHub/GitLab repository or YouTube channel
+    validations:
+      required: true
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - Emulation
+        - Handhelds
+        - Recomps & Ports
+        - Retro Gaming
+        - Releases
+        - Videos
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why this source?
+      description: What does it cover, and how often does it post?
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Catalog rules (docs/SOURCES.md)
+      options:
+        - label: It does not link to or host ROMs, BIOS files, ISOs, keys or firmware.
+          required: true
+        - label: It posted something in the last 6 months (releases and videos - 12 months).
+          required: true
+        - label: It is in English and mostly on topic.
+          required: true

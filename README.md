@@ -21,7 +21,7 @@
   <img src="docs/screenshots/feed.png" width="200" alt="Feed">
   <img src="docs/screenshots/videos.png" width="200" alt="Videos">
   <img src="docs/screenshots/reader.png" width="200" alt="Reader view">
-  <img src="docs/screenshots/sources.png" width="200" alt="Sources">
+  <img src="docs/screenshots/add-source.png" width="200" alt="Add your own source">
 </p>
 
 > [!NOTE]
@@ -35,7 +35,8 @@
 
 Recomp Radar is now **Emu Radar**: rebuilt from scratch for everyone who follows the emulation scene, not just one device.
 
-- **Six topics:** Emulation, Handhelds, Recomps & Ports, Retro Gaming, Releases and Videos, from more than 50 hand-picked sources.
+- **Six topics:** Emulation, Handhelds, Recomps & Ports, Retro Gaming, Releases and Videos, from more than 60 hand-picked sources.
+- **Add your own sources:** paste any website, feed, GitHub/GitLab/Codeberg repository, YouTube channel, subreddit, Mastodon or Bluesky account, or share a link straight to Emu Radar. Export and import them as OPML.
 - **New look:** dark-first story cards with headline, short description and a large picture, plus a top story, a shelf of the latest emulator releases and big video cards.
 - **Reader view:** articles open as clean text without ads or pop-ups. One tap opens the original instead.
 - **Your feed, your sources:** switch whole topics or single sites on and off. See at a glance which feeds work.
@@ -60,6 +61,7 @@ Older versions and their changes are listed under [Releases](https://github.com/
 | 🚀 **Releases** | New versions of Dolphin, PCSX2, Azahar, Eden, DuckStation, RetroArch, shadPS4, Ship of Harkinian and many more. |
 | 🧩 **Recomps & ports** | Fresh recompilation and decompilation projects on GitHub, with stars and description. |
 | 📖 **Reader view** | Clean article text, no ads, no scripts. |
+| ➕ **Your own sources** | Paste a link or share it to the app; Emu Radar finds the feed and shows a preview. [What works →](docs/SOURCES.md#adding-your-own-sources) |
 | 🔔 **Notifications** | Only for the topics you pick, at the interval you pick. |
 | 🔖 **Saved** | Keep anything for later with a long press. |
 | 🎮 **Controller ready** | D-pad, shoulder buttons and a focus ring for handhelds like Retroid, AYN Odin or Anbernic. |
@@ -93,8 +95,9 @@ them, turn on **Include prereleases** for the app in Obtainium. Without it you o
 The source list lives in [`catalog/sources.json`](catalog/sources.json). The app ships with a copy and fetches the
 current version from this repo twice a day, so fixes reach everyone without a new release.
 
-Missing a site, channel or emulator? [Open an issue](https://github.com/baneoffafnir/recomp-radar/issues) or send a pull
-request that adds it to the catalog. A source needs a public RSS or Atom feed (GitHub releases have one at
+Missing a site, channel or emulator? [Suggest it](https://github.com/baneoffafnir/recomp-radar/issues/new?template=source.yml)
+or send a pull request that adds it to the catalog. What gets in, and how to add your own sources, is explained in
+[docs/SOURCES.md](docs/SOURCES.md). A source needs a public RSS or Atom feed (GitHub releases have one at
 `https://github.com/<owner>/<repo>/releases.atom`). Optional filters keep a feed on topic:
 
 ```json

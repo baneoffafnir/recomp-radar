@@ -42,9 +42,18 @@ class FeedRepository(private val context: Context, private val settings: Setting
     private val catalogFile = File(dir, "catalog.json")
     private val ogFile = File(dir, "og.json")
     private val ogDescFile = File(dir, "og-desc.json")
+    private val ownFile = File(dir, "user_sources.json")
     private val refreshLock = Mutex()
 
+    /** The catalog as downloaded or bundled. */
+    private var baseCatalog = Catalog()
+
+    private val _own = MutableStateFlow<List<Source>>(emptyList())
+    /** Sources the user added. Stored on the device only. */
+    val own: StateFlow<List<Source>> = _own.asStateFlow()
+
     private val _catalog = MutableStateFlow(Catalog())
+    /** The catalog with the user's own sources mixed in (and the "My sources" topic, when it is used). */
     val catalog: StateFlow<Catalog> = _catalog.asStateFlow()
 
     private val _items = MutableStateFlow<List<Item>>(emptyList())
@@ -70,7 +79,9 @@ class FeedRepository(private val context: Context, private val settings: Setting
     fun load(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             try {
-                _catalog.value = loadCatalog()
+                baseCatalog = loadCatalog()
+                _own.value = load(ownFile, ListSerializer(Source.serializer())) ?: emptyList()
+                publishCatalog()
                 _items.value = load(feedFile, ListSerializer(Item.serializer())) ?: emptyList()
                 _saved.value = load(savedFile, ListSerializer(Item.serializer())) ?: emptyList()
                 _status.value = load(statusFile, MapSerializer(String.serializer(), SourceStatus.serializer())) ?: emptyMap()
@@ -106,10 +117,60 @@ class FeedRepository(private val context: Context, private val settings: Setting
             val remote = json.decodeFromString(Catalog.serializer(), body)
             if (remote.schema == bundledCatalog().schema && remote.categories.isNotEmpty() && remote.sources.isNotEmpty()) {
                 withContext(Dispatchers.IO) { catalogFile.writeText(body) }
-                _catalog.value = remote
+                baseCatalog = remote
+                publishCatalog()
             }
             settings.catalogCheckedAt = now
         }.onFailure { Log.i(TAG, "catalog update skipped: ${it.message}") }
+    }
+
+    private fun publishCatalog() {
+        val own = _own.value
+        val base = baseCatalog
+        val topics = base.categories.map { it.id }.toSet()
+        // An own source whose topic vanished from the catalog moves to "My sources".
+        val mine = own.map { if (it.category in topics || it.category == MY_SOURCES) it else it.copy(category = MY_SOURCES) }
+        val categories = if (mine.any { it.category == MY_SOURCES }) base.categories + MY_CATEGORY else base.categories
+        _catalog.value = base.copy(categories = categories, sources = base.sources + mine)
+    }
+
+    // ---------------------------------------------------------------- own sources
+
+    fun addOwn(source: Source): Boolean {
+        if (_own.value.size >= MAX_OWN || _own.value.any { it.url == source.url && it.category == source.category }) return false
+        saveOwn(_own.value + source)
+        return true
+    }
+
+    fun updateOwn(id: String, change: (Source) -> Source) = saveOwn(_own.value.map { if (it.id == id) change(it) else it })
+
+    fun removeOwn(id: String) {
+        saveOwn(_own.value.filter { it.id != id })
+        _items.update { list -> list.filter { it.sourceId != id } }
+        _status.update { it - id }
+    }
+
+    private fun saveOwn(list: List<Source>) {
+        _own.value = list
+        publishCatalog()
+        save(ownFile, ListSerializer(Source.serializer()), list)
+    }
+
+    /** OPML with the user's own sources, readable by most feed readers. */
+    fun exportOpml(): String = Opml.write(_own.value, (baseCatalog.categories + MY_CATEGORY).associate { it.id to it.title })
+
+    /** Adds the feeds of an OPML file as own sources. Returns how many were added. */
+    fun importOpml(text: String): Int {
+        // A topic may be given by id (our own export) or by folder name (other feed readers).
+        val topics = (baseCatalog.categories + MY_CATEGORY).flatMap { listOf(it.id.lowercase() to it.id, it.title.lowercase() to it.id) }.toMap()
+        val known = (_own.value.map { it.url } + baseCatalog.sources.map { it.url }).toSet()
+        val added = Opml.read(text)
+            .filter { it.url.startsWith("https://") && it.url !in known }
+            .distinctBy { it.url }
+            .take((MAX_OWN - _own.value.size).coerceAtLeast(0))
+            .map { it.copy(category = topics[it.category.lowercase()] ?: MY_SOURCES) }
+        if (added.isNotEmpty()) saveOwn(_own.value + added)
+        return added.size
     }
 
     // ---------------------------------------------------------------- refresh
@@ -185,7 +246,7 @@ class FeedRepository(private val context: Context, private val settings: Setting
 
     private suspend fun fetch(src: Source, url: String): List<Entry> = when (src.type) {
         "github_search" -> GitHubSearchParser.parse(Http.get(context, url, accept = "application/vnd.github+json"))
-        else -> RssParser.parse(Http.get(context, url, accept = "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8"))
+        else -> FeedParser.parse(Http.get(context, url, accept = "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8"))
     }
 
     private fun filter(src: Source, entries: List<Entry>, now: Long): List<Item> {
@@ -282,6 +343,8 @@ class FeedRepository(private val context: Context, private val settings: Setting
 
     companion object {
         private const val TAG = "FeedRepository"
+        const val MAX_OWN = 50
+        val MY_CATEGORY = Category(MY_SOURCES, "My sources", "#FF5C8A", "rss", "Feeds you added yourself. They stay on this device.")
         const val CATALOG_URL = "https://raw.githubusercontent.com/baneoffafnir/recomp-radar/main/catalog/sources.json"
         private val OG = object {
             val imageTag = Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)(?::src)?["'][^>]*>""", RegexOption.IGNORE_CASE)

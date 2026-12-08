@@ -28,7 +28,11 @@ class CheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val prefs = app.settings.prefs.value
         if (!prefs.notifications) return Result.success()
         val result = runCatching { app.repository.refresh() }.getOrElse { return Result.retry() }
-        val fresh = result.fresh.filter { it.category in prefs.notifyCategories }
+        // Own sources notify only when switched on for that source; catalog sources follow their topic.
+        val own = app.repository.own.value.associateBy { it.id }
+        val fresh = result.fresh.filter { item ->
+            own[item.sourceId]?.notify ?: (item.category in prefs.notifyCategories)
+        }
         if (fresh.isNotEmpty()) notify(fresh.map { it.title })
         return Result.success()
     }

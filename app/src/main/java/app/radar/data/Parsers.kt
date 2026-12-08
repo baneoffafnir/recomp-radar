@@ -27,6 +27,49 @@ data class Entry(
     val stars: Int? = null,
 )
 
+/** Parses RSS, Atom or JSON Feed, whichever the body is. */
+object FeedParser {
+    fun parse(body: String): List<Entry> =
+        if (body.trimStart('\uFEFF', ' ', '\n', '\r', '\t').startsWith("{")) JsonFeedParser.parse(body) else RssParser.parse(body)
+
+    /** The feed's own name (channel or feed title), if it has one. */
+    fun title(body: String): String? {
+        val t = body.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        if (t.startsWith("{")) return runCatching {
+            Json.parseToJsonElement(t).jsonObject["title"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull()?.let { RssParser.clean(it) }?.ifBlank { null }
+        // The first <title> before any item or entry belongs to the channel or feed.
+        val head = t.substringBefore("<item").substringBefore("<entry")
+        return TITLE.find(head)?.groupValues?.get(1)?.let { RssParser.clean(it.removePrefix("<![CDATA[").removeSuffix("]]>")) }?.ifBlank { null }
+    }
+
+    private val TITLE = Regex("""<title[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
+}
+
+/** JSON Feed 1.x (https://jsonfeed.org). */
+object JsonFeedParser {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun parse(body: String): List<Entry> {
+        val items = json.parseToJsonElement(body).jsonObject["items"]?.jsonArray ?: return emptyList()
+        return items.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            fun str(key: String) = o[key]?.jsonPrimitive?.contentOrNull
+            val url = str("url") ?: str("external_url") ?: return@mapNotNull null
+            val title = str("title")?.let { RssParser.clean(it) }?.ifBlank { null }
+                ?: str("content_text")?.take(120) ?: return@mapNotNull null
+            if (!url.startsWith("http")) return@mapNotNull null
+            Entry(
+                title = title,
+                url = url,
+                published = RssParser.parseDate(str("date_published") ?: str("date_modified") ?: ""),
+                image = (str("image") ?: str("banner_image"))?.takeIf { it.startsWith("https://") },
+                summary = (str("summary") ?: str("content_text") ?: str("content_html")?.let { RssParser.clean(it) })?.take(280),
+            )
+        }
+    }
+}
+
 object RssParser {
     private val IMG = Regex("""<img[^>]+src=["'](https://[^"']+)["']""", RegexOption.IGNORE_CASE)
 
@@ -75,13 +118,15 @@ object RssParser {
                         inEntry = false
                         val raw = body.ifEmpty { media }
                         val img = image ?: IMG.find(raw)?.groupValues?.get(1)
-                        if (title.isNotBlank() && link.startsWith("http")) {
+                        // Social posts (Mastodon, Bluesky) have no title: their text becomes the headline.
+                        val headline = if (title.isNotBlank()) clean(title) else summarize(raw)?.let(::shorten).orEmpty()
+                        if (headline.isNotBlank() && link.startsWith("http")) {
                             out += Entry(
-                                title = clean(title),
+                                title = headline,
                                 url = link.trim(),
                                 published = parseDate(date),
                                 image = img?.takeIf { it.startsWith("https://") }?.replace("&amp;", "&"),
-                                summary = summarize(raw),
+                                summary = if (title.isNotBlank()) summarize(raw) else null,
                             )
                         }
                     }
@@ -110,6 +155,9 @@ object RssParser {
         val t = if ('&' in s || '<' in s) Html.fromHtml(s, Html.FROM_HTML_MODE_LEGACY).toString() else s
         return t.replace(Regex("\\s+"), " ").trim()
     }
+
+    private fun shorten(text: String): String =
+        if (text.length <= 110) text else text.take(110).substringBeforeLast(' ').trimEnd(',', '.', ';', ':') + "…"
 
     private fun summarize(html: String): String? {
         if (html.isBlank()) return null

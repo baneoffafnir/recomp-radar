@@ -60,9 +60,18 @@ fun SettingsScreen(
     onEnableNotifications: () -> Unit,
     onOpen: (String) -> Unit,
     onClearCache: () -> Unit,
+    ownCount: Int,
+    onExport: (android.net.Uri) -> Unit,
+    onImport: (android.net.Uri) -> Unit,
     contentPadding: PaddingValues,
 ) {
     var licenses by rememberSaveable { mutableStateOf(false) }
+    val export = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/x-opml")
+    ) { uri -> if (uri != null) onExport(uri) }
+    val import = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onImport(uri) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding() + 24.dp)
@@ -118,7 +127,7 @@ fun SettingsScreen(
                         ) { Text("${h}h") }
                     }
                 }
-                Label("For these categories")
+                Label("For these topics (your own sources have their own switch under Sources)")
                 FlowRow(
                     Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -138,6 +147,13 @@ fun SettingsScreen(
         }
 
         Group("Data") {
+            Action(
+                "Export sources",
+                if (ownCount == 0) "You haven't added any sources yet" else "Save your $ownCount own sources as an OPML file",
+            ) { if (ownCount > 0) export.launch("emu-radar-sources.opml") }
+            Action("Import sources", "Add feeds from an OPML file, from Emu Radar or another feed reader") {
+                import.launch(arrayOf("text/x-opml", "text/xml", "application/xml", "application/octet-stream", "*/*"))
+            }
             Action("Clear image cache", "Frees space; pictures load again when needed", onClearCache)
         }
 

@@ -1,6 +1,7 @@
 package app.radar
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.KeyEvent
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
         // Hold the splash until the cached feed is in memory (usually a few ms), never longer than 600 ms.
         val shownAt = android.os.SystemClock.uptimeMillis()
         val repository = (application as RadarApp).repository
+        if (savedInstanceState == null) handleShare(intent)
         splash.setKeepOnScreenCondition { !repository.ready.value && android.os.SystemClock.uptimeMillis() - shownAt < 600 }
         setContent {
             val prefs by vm.prefs.collectAsStateWithLifecycle()
@@ -48,6 +50,15 @@ class MainActivity : ComponentActivity() {
                 RadarRoot(vm, requestNotifications = ::requestNotifications)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
+    }
+
+    private fun handleShare(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) vm.shareLink(intent.getStringExtra(Intent.EXTRA_TEXT))
     }
 
     private fun requestNotifications() {

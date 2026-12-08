@@ -96,6 +96,8 @@ import app.radar.ui.reader.ReaderActivity
 import app.radar.ui.reader.ReaderScreen
 import app.radar.ui.settings.SettingsScreen
 import app.radar.ui.sources.SourcesScreen
+import app.radar.ui.sources.OwnSourceActions
+import app.radar.data.MY_SOURCES
 import app.radar.ui.theme.categoryColor
 import coil3.SingletonImageLoader
 
@@ -117,9 +119,12 @@ fun RadarRoot(vm: MainViewModel, requestNotifications: () -> Unit) {
     val status by vm.status.collectAsStateWithLifecycle()
     val catalog by vm.catalog.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val own by vm.own.collectAsStateWithLifecycle()
+    val sharedLink by vm.sharedLink.collectAsStateWithLifecycle()
     val savedIds = remember(saved) { saved.map { it.id }.toSet() }
 
     var tab by rememberSaveable { mutableStateOf(Tab.Feed) }
+    LaunchedEffect(sharedLink) { if (sharedLink != null) tab = Tab.Sources }
     var reading by remember { mutableStateOf<Item?>(null) }
     var menuFor by remember { mutableStateOf<Item?>(null) }
     /** The article currently shown on the other screen, highlighted in the list. */
@@ -177,16 +182,38 @@ fun RadarRoot(vm: MainViewModel, requestNotifications: () -> Unit) {
                     contentPadding = pad,
                 )
                 Tab.Saved -> SavedScreen(saved, read, feed, prefs.compactCards, selectedId, ::open, { menuFor = it }, pad)
-                Tab.Sources -> Centered { SourcesScreen(catalog, prefs, status, vm::updatePrefs, { vm.refreshCatalog() }, pad) }
+                Tab.Sources -> Centered {
+                    SourcesScreen(
+                        catalog = catalog,
+                        prefs = prefs,
+                        status = status,
+                        onPrefs = vm::updatePrefs,
+                        onUpdateCatalog = { vm.refreshCatalog() },
+                        own = OwnSourceActions(
+                            count = own.size,
+                            sharedLink = sharedLink,
+                            consumeSharedLink = vm::consumeSharedLink,
+                            find = vm::find,
+                            add = vm::addSource,
+                            remove = vm::removeSource,
+                            setNotify = vm::setSourceNotify,
+                            open = ::browse,
+                        ),
+                        contentPadding = pad,
+                    )
+                }
                 Tab.Settings -> Centered {
                     SettingsScreen(
                         prefs = prefs,
-                        categories = catalog.categories,
+                        categories = catalog.categories.filter { it.id != MY_SOURCES },
                         secondScreenAvailable = otherDisplay != null,
                         onPrefs = vm::updatePrefs,
                         onEnableNotifications = requestNotifications,
                         onOpen = ::browse,
                         onClearCache = { SingletonImageLoader.get(ctx).let { it.memoryCache?.clear(); it.diskCache?.clear() } },
+                        ownCount = own.size,
+                        onExport = { vm.exportSources(it) },
+                        onImport = { vm.importSources(it) },
                         contentPadding = pad,
                     )
                 }

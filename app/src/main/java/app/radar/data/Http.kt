@@ -30,7 +30,13 @@ object Http {
             .also { instance = it }
     }
 
-    suspend fun get(context: Context, url: String, accept: String? = null, maxBytes: Long = 4L * 1024 * 1024): String =
+    /** A fetched document and the URL it finally came from (after redirects). */
+    class Page(val url: String, val body: String, val contentType: String)
+
+    suspend fun get(context: Context, url: String, accept: String? = null, maxBytes: Long = MAX_BYTES): String =
+        fetch(context, url, accept, maxBytes).body
+
+    suspend fun fetch(context: Context, url: String, accept: String? = null, maxBytes: Long = MAX_BYTES): Page =
         withContext(Dispatchers.IO) {
             val req = Request.Builder().url(url).apply { if (accept != null) header("Accept", accept) }.build()
             client(context).newCall(req).execute().use { res ->
@@ -38,7 +44,9 @@ object Http {
                 val source = res.body.source()
                 source.request(maxBytes)
                 val bytes = source.buffer.size.coerceAtMost(maxBytes)
-                source.buffer.readString(bytes, Charsets.UTF_8)
+                Page(res.request.url.toString(), source.buffer.readString(bytes, Charsets.UTF_8), res.header("Content-Type").orEmpty())
             }
         }
+
+    const val MAX_BYTES = 4L * 1024 * 1024
 }

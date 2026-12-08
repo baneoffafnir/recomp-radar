@@ -35,11 +35,18 @@ data class Source(
     val maxAgeDays: Int = 90,
     val noShorts: Boolean = false,
     val enabled: Boolean = true,
+    /** Own sources only: notify about new items from this source (catalog sources follow their category). */
+    val notify: Boolean = false,
     // github_search only
     val query: String = "",
     val createdDays: Int = 45,
     val minStars: Int = 40,
 )
+
+/** Sources the user added; stored on the device only, never in the catalog. */
+val Source.isOwn: Boolean get() = id.startsWith(OWN_PREFIX)
+const val OWN_PREFIX = "user:"
+const val MY_SOURCES = "mine"
 
 @Serializable
 enum class Kind {
