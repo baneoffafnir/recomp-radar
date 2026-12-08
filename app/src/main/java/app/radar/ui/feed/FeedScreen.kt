@@ -66,10 +66,12 @@ import app.radar.data.Category
 import app.radar.data.Item
 import app.radar.data.Kind
 import app.radar.ui.ALL
+import app.radar.ui.NEW
 import app.radar.ui.FeedState
 import app.radar.ui.LocalLayout
 import app.radar.ui.components.Dot
 import app.radar.ui.components.categoryIcon
+import app.radar.ui.theme.Brand
 import app.radar.ui.theme.categoryColor
 import java.time.Instant
 import java.time.LocalDate
@@ -119,7 +121,7 @@ fun FeedScreen(
             onRefresh = actions.refresh,
             onMarkAllRead = actions.markAllRead,
         )
-        CategoryBar(state.categories, state.selected, actions.select)
+        CategoryBar(state.categories, state.selected, state.newCount, actions.select)
 
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = actions.refresh, modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
@@ -130,6 +132,10 @@ fun FeedScreen(
                 val items = if (selected == state.selected) state.items else emptyList()
                 when {
                     items.isEmpty() && refreshing -> Skeleton(contentPadding)
+                    items.isEmpty() && selected == NEW && state.query.isBlank() -> Empty(
+                        "You're all caught up",
+                        "Unread stories from the last two days show up here, from every topic.",
+                    )
                     items.isEmpty() -> Empty(
                         if (state.query.isNotBlank()) "Nothing matches “${state.query}”" else "Nothing here yet",
                         if (state.query.isNotBlank()) "Try another word or clear the search." else "Pull down to check your sources.",
@@ -295,9 +301,13 @@ private fun Header(
 }
 
 @Composable
-private fun CategoryBar(categories: List<Category>, selected: String, onSelect: (String) -> Unit) {
+private fun CategoryBar(categories: List<Category>, selected: String, newCount: Int, onSelect: (String) -> Unit) {
     val rowState = rememberLazyListState()
-    val index = if (selected == ALL) 0 else categories.indexOfFirst { it.id == selected } + 1
+    val index = when (selected) {
+        ALL -> 0
+        NEW -> 1
+        else -> categories.indexOfFirst { it.id == selected }.let { if (it < 0) -1 else it + 2 }
+    }
     LaunchedEffect(index) { if (index >= 0) rowState.animateScrollToItem((index - 1).coerceAtLeast(0)) }
     LazyRow(
         state = rowState,
@@ -309,6 +319,19 @@ private fun CategoryBar(categories: List<Category>, selected: String, onSelect: 
                 selected = selected == ALL,
                 onClick = { onSelect(ALL) },
                 label = { Text("All") },
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            )
+        }
+        item(key = NEW) {
+            FilterChip(
+                selected = selected == NEW,
+                onClick = { onSelect(NEW) },
+                label = { Text(if (newCount > 0) "New · $newCount" else "New") },
+                leadingIcon = { if (selected != NEW) Dot(Brand, 8.dp) },
                 shape = MaterialTheme.shapes.extraLarge,
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primary,

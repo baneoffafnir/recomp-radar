@@ -35,7 +35,8 @@
 
 Recomp Radar is now **Emu Radar**: rebuilt from scratch for everyone who follows the emulation scene, not just one device.
 
-- **Six topics:** Emulation, Handhelds, Recomps & Ports, Retro Gaming, Releases and Videos, from more than 60 hand-picked sources.
+- **Six topics:** Emulation, Handhelds, Recomps & Ports, Retro Gaming, Releases and Videos, from about 70 hand-picked sources.
+- **New tab:** right next to All, every unread story from the last two days across all topics.
 - **Add your own sources:** paste any website, feed, GitHub/GitLab/Codeberg repository, YouTube channel, subreddit, Mastodon or Bluesky account, or share a link straight to Emu Radar. Export and import them as OPML.
 - **New look:** dark-first story cards with headline, short description and a large picture, plus a top story, a shelf of the latest emulator releases and big video cards.
 - **Reader view:** articles open as clean text without ads or pop-ups. One tap opens the original instead.

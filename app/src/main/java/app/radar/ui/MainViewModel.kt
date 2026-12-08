@@ -28,12 +28,24 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 const val ALL = "all"
+/** Virtual tab: unread items from every topic that are new in the last two days. */
+const val NEW = "new"
+private const val NEW_WINDOW = 48 * 3_600_000L
+
+/**
+ * New = unread, and published or first seen in the last 48 hours. Items first seen now but published long ago
+ * (a source that was just switched on) don't count, or one new source would flood the tab.
+ */
+fun Item.isFresh(read: Set<String>, now: Long): Boolean =
+    id !in read && published >= now - 14 * 86_400_000L &&
+        (published >= now - NEW_WINDOW || (firstSeen > 0 && firstSeen >= now - NEW_WINDOW))
 
 data class FeedState(
     val categories: List<Category> = emptyList(),
     val selected: String = ALL,
     val items: List<Item> = emptyList(),
     val query: String = "",
+    val newCount: Int = 0,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -67,20 +79,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Items that arrived after the app was last opened count as new until they are read. */
     val newSince: Long = radarLastVisit()
 
-    val feed: StateFlow<FeedState> = combine(repository.items, repository.catalog, prefs, selected, query) { items, cat, p, sel, q ->
+    private val view = combine(selected, query, settings.read) { sel, q, r -> Triple(sel, q, r) }
+
+    val feed: StateFlow<FeedState> = combine(repository.items, repository.catalog, prefs, view) { items, cat, p, (sel, q, read) ->
         val cats = cat.categories.filter { it.id !in p.hiddenCategories }
         val catIds = cats.map { it.id }.toSet()
-        val sel2 = if (sel == ALL || sel in catIds) sel else ALL
+        val sel2 = if (sel == ALL || sel == NEW || sel in catIds) sel else ALL
         val needle = q.trim()
+        val now = System.currentTimeMillis()
+        val visible = items.filter { it.category in catIds }
         FeedState(
             categories = cats,
             selected = sel2,
             query = q,
-            items = items.filter { it.category in catIds && (sel2 == ALL || it.category == sel2) }
+            items = visible
+                .filter {
+                    when (sel2) {
+                        ALL -> true
+                        NEW -> it.isFresh(read, now)
+                        else -> it.category == sel2
+                    }
+                }
                 .filter {
                     needle.isEmpty() || it.title.contains(needle, true) || it.sourceName.contains(needle, true) ||
                         (it.summary?.contains(needle, true) == true)
                 },
+            newCount = visible.count { it.isFresh(read, now) },
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, FeedState())
 
@@ -106,7 +130,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Steps through the category tabs, for the L1/R1 shoulder buttons. */
     fun step(delta: Int) {
-        val ids = listOf(ALL) + feed.value.categories.map { it.id }
+        val ids = listOf(ALL, NEW) + feed.value.categories.map { it.id }
         val i = ids.indexOf(feed.value.selected).coerceAtLeast(0)
         selected.value = ids[(i + delta).mod(ids.size)]
     }
