@@ -97,4 +97,9 @@ class Settings(context: Context) {
     var catalogCheckedAt: Long
         get() = sp.getLong("catalogCheckedAt", 0)
         set(v) = sp.edit { putLong("catalogCheckedAt", v) }
+
+    /** App build that downloaded the cached catalog. After an update the bundled one may be newer. */
+    var catalogAppVersion: Long
+        get() = sp.getLong("catalogAppVersion", 0)
+        set(v) = sp.edit { putLong("catalogAppVersion", v) }
 }

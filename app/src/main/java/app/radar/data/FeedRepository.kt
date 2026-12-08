@@ -2,6 +2,7 @@ package app.radar.data
 
 import android.content.Context
 import android.util.Log
+import app.radar.BuildConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +104,12 @@ class FeedRepository(private val context: Context, private val settings: Setting
 
     private fun loadCatalog(): Catalog {
         val bundled = bundledCatalog()
+        // A catalog downloaded by an older build can be older than the one this build ships: drop it and fetch anew.
+        if (settings.catalogAppVersion != BuildConfig.VERSION_CODE.toLong()) {
+            catalogFile.delete()
+            settings.catalogCheckedAt = 0
+            settings.catalogAppVersion = BuildConfig.VERSION_CODE.toLong()
+        }
         val remote = load(catalogFile, Catalog.serializer())
         // A downloaded catalog wins only if this app version understands it.
         return if (remote != null && remote.schema == bundled.schema && remote.sources.isNotEmpty()) remote else bundled
